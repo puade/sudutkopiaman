@@ -1,0 +1,337 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Daftar email admin (boleh lebih dari satu, pisahkan dengan koma).
+    function isAdmin() {
+      return request.auth != null
+        && request.auth.token.email in ['admin@gmail.com'];
+    }
+
+    /* ---------------------------------------------------------
+       SESI MEJA
+       tables/{id} menyimpan sesi yang sedang berjalan:
+         sessionId       : kode acak sesi ('' = meja kosong)
+         sessionOpenedAt : waktu sesi dibuka (diisi pelanggan saat scan QR)
+         sessionUntil    : batas waktu yang diperpanjang admin saat pesanan diproses
+       Sesi dianggap hidup bila:
+         sekarang < sessionOpenedAt + 15 menit   (jendela tamu, untuk memesan pertama kali)
+         ATAU sekarang < sessionUntil            (diperpanjang admin)
+       --------------------------------------------------------- */
+    function tableData(id) {
+      return get(/databases/$(database)/documents/tables/$(id)).data;
+    }
+
+    function sessionLive(t) {
+      return t.get('sessionId', '') is string
+        && t.get('sessionId', '') != ''
+        && ( (t.get('sessionOpenedAt', null) is timestamp
+              && request.time < t.sessionOpenedAt + duration.value(15, 'm'))
+          || (t.get('sessionUntil', null) is timestamp
+              && request.time < t.sessionUntil) );
+    }
+
+    /* ---------------------------------------------------------
+       JAM BUKA + SAKLAR TERIMA PESANAN  (settings/outlet)
+         acceptOrders : true/false (saklar manual)
+         tzOffset     : selisih zona waktu dalam menit (WIB = 420)
+         schedule     : daftar 7 hari, indeks 0 = Minggu ... 6 = Sabtu
+                        tiap hari { open: bool, from: menit, to: menit }  (menit sejak 00.00)
+       Bila schedule belum diatur, dianggap selalu buka.
+       --------------------------------------------------------- */
+    function outletCfg() {
+      return get(/databases/$(database)/documents/settings/outlet).data;
+    }
+
+    function openNow(c) {
+      let ms = request.time.toMillis() + c.get('tzOffset', 420) * 60000;
+      let days = int(ms / 86400000);                     // int() memotong ke bilangan bulat (ms selalu positif)
+      let wd = (days + 4) % 7;                           // 1 Jan 1970 = Kamis (4)
+      let mins = (ms % 86400000) / 60000;
+      return c.get('acceptOrders', true) == true
+        && ( c.get('schedule', null) == null
+          || ( c.schedule[wd].open == true
+            && mins >= c.schedule[wd].from
+            && mins < c.schedule[wd].to ) );
+    }
+
+    /* ---------------------------------------------------------
+       PINDAH MEJA (pelanggan yang sudah membayar memindahkan sesinya ke meja kosong)
+       Satu batch menulis:
+         meja baru : sessionId dipindah (+ sessionUntil yang sama) dan movedFrom = meja asal   -> moveIn
+         meja asal : dikosongkan dan movedTo = meja baru                                       -> moveOut
+         pesanan   : mejaId/mejaName/area diubah ke meja baru (hanya yang belum selesai)       -> orderMove
+       Syarat pembayaran diperiksa di aplikasi; aturan memastikan sesi memang sedang hidup di meja asal.
+       --------------------------------------------------------- */
+    function moveIn() {
+      let n = request.resource.data;
+      let o = tableData(n.movedFrom);
+      return n.diff(resource.data).affectedKeys().hasOnly(['sessionId', 'sessionOpenedAt', 'sessionUntil', 'movedFrom', 'movedTo'])
+        && n.sessionId is string && n.sessionId.size() >= 12 && n.sessionId.size() <= 40
+        && n.sessionOpenedAt == request.time
+        && n.movedFrom is string && n.movedFrom != ''
+        && n.get('movedTo', null) == null
+        && o.get('sessionId', '') == n.sessionId
+        && sessionLive(o)
+        && ( !('sessionUntil' in n) || n.sessionUntil == o.get('sessionUntil', null) )
+        && !sessionLive(resource.data)
+        && openNow(outletCfg());
+    }
+
+    function moveOut(id) {
+      let n = request.resource.data;
+      let t = getAfter(/databases/$(database)/documents/tables/$(n.movedTo)).data;
+      return n.diff(resource.data).affectedKeys().hasOnly(['sessionId', 'sessionOpenedAt', 'sessionUntil', 'movedFrom', 'movedTo'])
+        && resource.data.get('sessionId', '') != ''
+        && n.sessionId == ''
+        && n.get('sessionOpenedAt', null) == null
+        && n.get('sessionUntil', null) == null
+        && n.get('movedFrom', null) == null
+        && n.movedTo is string && n.movedTo != ''
+        && t.get('sessionId', '') == resource.data.sessionId
+        && t.get('movedFrom', '') == id;
+    }
+
+    function orderMove() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return n.diff(o).affectedKeys().hasOnly(['mejaId', 'mejaName', 'area'])
+        && o.status in ['baru', 'diproses', 'siap']
+        && o.get('sessionId', '') != ''
+        && n.mejaId is string && n.mejaId != o.mejaId
+        && n.mejaName is string && n.mejaName.size() <= 40
+        && n.area is string && n.area.size() <= 40
+        && getAfter(/databases/$(database)/documents/tables/$(n.mejaId)).data.get('sessionId', '') == o.sessionId;
+    }
+
+    // Data yang dibaca pelanggan: publik baca, hanya admin yang boleh ubah
+    match /settings/{id}   { allow read: if true; allow write: if isAdmin(); }
+    match /categories/{id} { allow read: if true; allow write: if isAdmin(); }
+    match /menu/{id}       { allow read: if true; allow write: if isAdmin(); }
+
+    /* ---------------------------------------------------------
+       KUNCI QR MEJA
+       Membuka sesi baru di meja butuh kunci rahasia yang ada di QR (?meja=ID&k=KUNCI).
+         tableKeys/{idMeja}      : { key }  hanya bisa dibaca/ditulis admin
+         sessionTickets/{idMeja} : { sid, key, at }  tiket sekali pakai yang ditulis pelanggan
+                                   bersama update tables/{idMeja} dalam SATU batch.
+       Aturan memastikan key di tiket sama dengan kunci meja dan at == waktu server,
+       lalu update meja hanya sah bila tiket (setelah batch) memuat sessionId yang sama.
+       Tiket tidak bisa dibaca pelanggan, jadi kunci tidak bocor lewat Firestore.
+       --------------------------------------------------------- */
+    match /tableKeys/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /sessionTickets/{id} {
+      allow read, delete: if isAdmin();
+      allow create, update: if request.resource.data.keys().hasOnly(['sid', 'key', 'at'])
+                            && request.resource.data.sid is string
+                            && request.resource.data.sid.size() >= 12
+                            && request.resource.data.sid.size() <= 40
+                            && request.resource.data.key is string
+                            && request.resource.data.key == get(/databases/$(database)/documents/tableKeys/$(id)).data.get('key', null)
+                            && request.resource.data.at == request.time;
+    }
+
+    function ticketOk(id) {
+      let tk = getAfter(/databases/$(database)/documents/sessionTickets/$(id)).data;
+      return tk.sid == request.resource.data.sessionId
+          && tk.at == request.time;
+    }
+
+    // Meja: pelanggan hanya boleh MEMBUKA sesi pada meja yang kosong / sesinya sudah habis,
+    // dengan kunci QR yang benar, dan hanya bila kedai sedang menerima pesanan. Admin bebas mengubah.
+    match /tables/{id} {
+      allow read: if true;
+      allow write: if isAdmin();
+      allow update: if moveIn() || moveOut(id);
+      allow update: if request.resource.data.diff(resource.data).affectedKeys()
+                         .hasOnly(['sessionId', 'sessionOpenedAt', 'movedFrom', 'movedTo'])
+                    && request.resource.data.get('movedFrom', null) == null
+                    && request.resource.data.get('movedTo', null) == null
+                    && request.resource.data.sessionId is string
+                    && request.resource.data.sessionId.size() >= 12
+                    && request.resource.data.sessionId.size() <= 40
+                    && request.resource.data.sessionOpenedAt == request.time
+                    && !sessionLive(resource.data)
+                    && ticketOk(id)
+                    && openNow(outletCfg());
+    }
+
+    /* ---------------------------------------------------------
+       VALIDASI HARGA PESANAN (dilakukan server, bukan HP pelanggan)
+       Panel admin menyalin daftar harga menu aktif ke settings/prices:
+         m : { <idMenu>: { p: harga, n: nama } }
+       Pesanan hanya sah bila tiap item:
+         - id-nya ada di daftar harga (menu aktif), nama dan harganya sama persis,
+         - qty bilangan bulat 1..99,
+       dan total = jumlah (harga x qty), count = jumlah qty.
+       Maksimal 20 baris item berbeda per pesanan (aturan Firestore tidak punya perulangan,
+       jadi tiap baris diperiksa satu per satu). Bila settings/prices belum ada, pesanan ditolak.
+       --------------------------------------------------------- */
+    function priceMap() {
+      return get(/databases/$(database)/documents/settings/prices).data.get('m', {});
+    }
+
+    function lineOk(d, pm, i) {
+      return d.items.size() <= i
+        || ( d.items[i] is map
+          && d.items[i].keys().hasOnly(['id', 'name', 'price', 'qty'])
+          && d.items[i].id is string
+          && d.items[i].id in pm
+          && d.items[i].price == pm[d.items[i].id].p
+          && d.items[i].name == pm[d.items[i].id].n
+          && d.items[i].qty is int
+          && d.items[i].qty >= 1
+          && d.items[i].qty <= 99 );
+    }
+
+    function lineSum(d, i) {
+      return d.items.size() > i ? d.items[i].price * d.items[i].qty : 0;
+    }
+
+    function lineQty(d, i) {
+      return d.items.size() > i ? d.items[i].qty : 0;
+    }
+
+    function orderPricesOk(d) {
+      let pm = priceMap();
+      return d.items is list
+        && d.items.size() >= 1
+        && d.items.size() <= 20
+        && lineOk(d, pm, 0) && lineOk(d, pm, 1) && lineOk(d, pm, 2) && lineOk(d, pm, 3) && lineOk(d, pm, 4) && lineOk(d, pm, 5) && lineOk(d, pm, 6) && lineOk(d, pm, 7) && lineOk(d, pm, 8) && lineOk(d, pm, 9) && lineOk(d, pm, 10) && lineOk(d, pm, 11) && lineOk(d, pm, 12) && lineOk(d, pm, 13) && lineOk(d, pm, 14) && lineOk(d, pm, 15) && lineOk(d, pm, 16) && lineOk(d, pm, 17) && lineOk(d, pm, 18) && lineOk(d, pm, 19)
+        && d.total == (lineSum(d, 0) + lineSum(d, 1) + lineSum(d, 2) + lineSum(d, 3) + lineSum(d, 4) + lineSum(d, 5) + lineSum(d, 6) + lineSum(d, 7) + lineSum(d, 8) + lineSum(d, 9) + lineSum(d, 10) + lineSum(d, 11) + lineSum(d, 12) + lineSum(d, 13) + lineSum(d, 14) + lineSum(d, 15) + lineSum(d, 16) + lineSum(d, 17) + lineSum(d, 18) + lineSum(d, 19))
+        && d.count == (lineQty(d, 0) + lineQty(d, 1) + lineQty(d, 2) + lineQty(d, 3) + lineQty(d, 4) + lineQty(d, 5) + lineQty(d, 6) + lineQty(d, 7) + lineQty(d, 8) + lineQty(d, 9) + lineQty(d, 10) + lineQty(d, 11) + lineQty(d, 12) + lineQty(d, 13) + lineQty(d, 14) + lineQty(d, 15) + lineQty(d, 16) + lineQty(d, 17) + lineQty(d, 18) + lineQty(d, 19));
+    }
+
+    /* ---------------------------------------------------------
+       PEMBAYARAN (settings/outlet)
+         payMode     : 'awal' = bayar dulu baru masuk dapur | 'akhir' = langsung ke dapur
+         payTransfer : true/false     payCash : true/false
+       Mode 'awal': pesanan dibuat berstatus 'menunggu_bayar' dengan payMethod 'transfer' atau 'cash'.
+         transfer -> pelanggan mengunggah bukti (maks 3 kali, dalam 15 menit sejak dibuat) -> admin memverifikasi
+         cash     -> kasir menekan "Terima tunai"
+       Mode 'akhir' (default): status awal 'baru' seperti sebelumnya.
+       --------------------------------------------------------- */
+    function payOk(d) {
+      let c = outletCfg();
+      return c.get('payMode', 'akhir') == 'awal'
+        ? ( d.status == 'menunggu_bayar'
+            && d.get('payMethod', '') in ['transfer', 'cash']
+            && ( (d.payMethod == 'transfer' && c.get('payTransfer', true) == true)
+              || (d.payMethod == 'cash' && c.get('payCash', true) == true) )
+            && d.get('proofs', []).size() == 0 )
+        : d.status == 'baru';
+    }
+
+    // Pelanggan mengirim bukti transfer: hanya menambah 1 entri 'proofs', status -> 'verifikasi'
+    function proofUpdate() {
+      let o = resource.data;
+      let n = request.resource.data;
+      return o.get('payMethod', '') == 'transfer'
+        && o.status == 'menunggu_bayar'
+        && n.diff(o).affectedKeys().hasOnly(['proofs', 'status'])
+        && n.status == 'verifikasi'
+        && n.proofs is list
+        && n.proofs.size() == o.get('proofs', []).size() + 1
+        && n.proofs.size() <= 3
+        && n.proofs[n.proofs.size() - 1].url.matches('^https://res\\.cloudinary\\.com/yjthurvv/.*')
+        && request.time < o.createdAt + duration.value(15, 'm');
+    }
+
+    // Pesanan
+    //  - create : pelanggan, hanya saat kedai buka dan sesi mejanya hidup (sessionId cocok)
+    //  - get    : siapa pun yang tahu ID pesanan (ID acak 20 karakter) -> memantau status pesanannya
+    //  - list   : hanya admin
+    match /orders/{id} {
+      allow create: if request.resource.data.keys().hasOnly(
+                         ['code','mejaId','mejaName','area','items','count','total','note','status','createdAt','sessionId','fee','payMethod','proofs'])
+                    && payOk(request.resource.data)
+                    && orderPricesOk(request.resource.data)
+                    && request.resource.data.get('note', '') is string
+                    && request.resource.data.get('note', '').size() <= 200
+                    && request.resource.data.fee is map
+                    && request.resource.data.createdAt == request.time
+                    && request.resource.data.mejaId is string
+                    && request.resource.data.sessionId is string
+                    && tableData(request.resource.data.mejaId).get('sessionId', '') == request.resource.data.sessionId
+                    && sessionLive(tableData(request.resource.data.mejaId))
+                    && openNow(outletCfg());
+      allow get: if true;
+      allow list: if isAdmin();
+      allow update: if isAdmin() || proofUpdate() || orderMove();
+      allow delete: if isAdmin();
+    }
+
+    // Pembayaran tagihan meja (mode 'akhir' = bayar setelah makan)
+    //  - create : pelanggan, selama meja masih memegang sessionId yang sama (belum dikosongkan admin)
+    //  - get    : siapa pun yang tahu ID (acak) -> memantau status pembayarannya
+    //  - update : admin, atau pelanggan hanya untuk mengirim bukti transfer (aturan sama dengan pesanan)
+    match /payments/{id} {
+      allow create: if request.resource.data.keys().hasOnly(
+                         ['code','mejaId','mejaName','sessionId','orderIds','lines','total','status','payMethod','proofs','createdAt'])
+                    && request.resource.data.status == 'menunggu_bayar'
+                    && request.resource.data.get('payMethod', '') in ['transfer', 'cash']
+                    && outletCfg().get('payMode', 'off') == 'akhir'
+                    && ( (request.resource.data.payMethod == 'transfer' && outletCfg().get('payTransfer', true) == true)
+                      || (request.resource.data.payMethod == 'cash' && outletCfg().get('payCash', true) == true) )
+                    && request.resource.data.proofs.size() == 0
+                    && request.resource.data.orderIds is list
+                    && request.resource.data.orderIds.size() > 0
+                    && request.resource.data.orderIds.size() <= 30
+                    && request.resource.data.lines is list
+                    && request.resource.data.total is number
+                    && request.resource.data.total > 0
+                    && request.resource.data.createdAt == request.time
+                    && request.resource.data.sessionId is string
+                    && request.resource.data.sessionId != ''
+                    && request.resource.data.mejaId is string
+                    && tableData(request.resource.data.mejaId).get('sessionId', '') == request.resource.data.sessionId;
+      allow get: if true;
+      allow list: if isAdmin();
+      allow update: if isAdmin() || proofUpdate();
+      allow delete: if isAdmin();
+    }
+
+    // Chat pelanggan <-> admin
+    //  chatId = kode acak di perangkat pelanggan. Hanya yang tahu kodenya yang bisa membaca percakapan,
+    //  dan hanya admin yang bisa melihat daftar semua percakapan.
+    //  Pelanggan hanya boleh menulis saat sesi mejanya hidup.
+    function chatOk(d) {
+      return d.keys().hasOnly(['mejaId','mejaName','area','lastMessage','lastAt','lastFrom','unreadAdmin','sessionId'])
+          && d.lastMessage is string && d.lastMessage.size() <= 120
+          && d.unreadAdmin is int && d.unreadAdmin >= 0 && d.unreadAdmin < 1000
+          && d.lastFrom == 'user'
+          && d.lastAt == request.time
+          && d.mejaId is string
+          && d.sessionId is string
+          && tableData(d.mejaId).get('sessionId', '') == d.sessionId
+          && sessionLive(tableData(d.mejaId));
+    }
+
+    match /chats/{chatId} {
+      allow get: if true;
+      allow list: if isAdmin();
+      allow create: if chatOk(request.resource.data);
+      allow update: if isAdmin() || chatOk(request.resource.data);
+      allow delete: if isAdmin();
+
+      match /messages/{mid} {
+        allow get, list: if true;
+        allow create: if request.resource.data.keys().hasOnly(['from','text','createdAt','image'])
+                      && (!('image' in request.resource.data)
+                          || request.resource.data.image.matches('^https://res\\.cloudinary\\.com/yjthurvv/.*'))
+                      && request.resource.data.text is string
+                      && request.resource.data.text.size() > 0
+                      && request.resource.data.text.size() <= 500
+                      && request.resource.data.createdAt == request.time
+                      && ( (request.resource.data.from == 'admin' && isAdmin())
+                        || (request.resource.data.from == 'user'
+                            && sessionLive(tableData(
+                                 getAfter(/databases/$(database)/documents/chats/$(chatId)).data.mejaId))) );
+        allow update, delete: if isAdmin();
+      }
+    }
+  }
+}
