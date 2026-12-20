@@ -381,13 +381,10 @@ async function placeOrder() {
     let msg = "Gagal mengirim pesanan. Coba lagi.";
     if (e && e.code === "permission-denied") {
       // Server memeriksa harga: bila menu/harga baru diubah admin, daftar di HP ini sudah usang
-      const why = await diagnoseReject(entries); // baca settings/prices (boleh dibaca publik) sebelum menu dimuat ulang
       const changed = await menuChangedFor(entries);
-      msg = why
-        ? why
-        : changed
-          ? "Menu atau harga baru saja diperbarui. Periksa keranjang, lalu pesan lagi."
-          : "Pesanan ditolak: sesi meja berakhir atau kedai sedang tutup. Hubungi kasir bila berulang.";
+      msg = changed
+        ? "Menu atau harga baru saja diperbarui. Periksa keranjang, lalu pesan lagi."
+        : "Pesanan ditolak: sesi meja berakhir, kedai sedang tutup, atau daftar harga belum siap. Hubungi kasir bila berulang.";
     }
     toast(msg, "warn", "x");
     if ($("#sheet").classList.contains("show") && !orderDone) renderSheet();
@@ -527,19 +524,6 @@ async function loadRemote() {
   } catch (e) {
     console.warn("Memakai data dummy:", e.message);
   }
-}
-
-/* Cari tahu mengapa server menolak pesanan: daftar harga (settings/prices) belum ada / tidak cocok dengan keranjang */
-async function diagnoseReject(entries) {
-  if (typeof db === "undefined") return "";
-  try {
-    const ps = await db.doc("settings/prices").get({ source: "server" });
-    if (!ps.exists) return "Daftar harga belum disinkronkan ke server. Minta admin membuka panel admin satu kali, lalu coba lagi.";
-    const m = ps.data().m || {};
-    const bad = entries.find(({ m: it }) => { const r = m[String(it.id)]; return !r || r.p !== it.price || r.n !== it.name; });
-    if (bad) return `Harga atau nama "${bad.m.name}" belum sama dengan daftar di server. Minta admin membuka panel admin untuk sinkronisasi, lalu coba lagi.`;
-  } catch (e) { /* diabaikan */ }
-  return "";
 }
 
 /* Ambil ulang menu dari server (setelah pesanan ditolak). true bila ada perbedaan dengan yang tampil. */
