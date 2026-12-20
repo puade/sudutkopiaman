@@ -23,3 +23,5 @@ const CLOUDINARY = {
   uploadPreset: "sudutkopi-app",     // gambar menu/logo (admin)
   proofPreset: "sudutkopi-bukti"     // bukti transfer pelanggan (preset unsigned terpisah)
 };
+
+console.info("SudutKopi build 20261220a (validasi harga + kunci QR)");
