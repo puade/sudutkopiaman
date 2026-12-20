@@ -100,6 +100,16 @@ const Session = (() => {
   // Kunci rahasia dari QR meja (?meja=ID&k=KUNCI). Tanpa kunci yang benar sesi baru tidak bisa dibuka.
   const qrKey = () => { try { return (new URLSearchParams(location.search).get("k") || "").trim().slice(0, 80); } catch (e) { return ""; } };
 
+  // Setelah sesi berjalan, kunci dibuang dari alamat browser supaya tautan tidak bisa dibagikan / dipakai ulang orang lain
+  function stripKey() {
+    try {
+      const u = new URL(location.href);
+      if (!u.searchParams.has("k")) return;
+      u.searchParams.delete("k");
+      history.replaceState(null, "", u.pathname + u.search + u.hash);
+    } catch (e) { /* diabaikan */ }
+  }
+
   async function openSession() {
     attempted = true;
     const key = qrKey();
@@ -147,6 +157,7 @@ const Session = (() => {
     if (!hasDb || !table) return;
 
     if (mode === "ended" && !attempted) { await openSession(); }
+    if (sid) stripKey(); // sesi sudah berjalan di HP ini
     // dengarkan perubahan: admin menekan Kosongkan meja / memperpanjang sesi / menutup kedai
     listenTable();
     db.doc("settings/outlet").onSnapshot((snap) => {
