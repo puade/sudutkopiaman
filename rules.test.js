@@ -134,3 +134,19 @@ test("ganti ke tunai saat tunai dimatikan: ditolak", async () => {
   await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), "settings/outlet"), { acceptOrders: true, payMode: "awal", payCash: false }); });
   await assertFails(updateDoc(doc(guest(), "orders/o1"), { payMethod: "cash" }));
 });
+
+/* ---------- Nama pemesan ---------- */
+test("nama pemesan 30 karakter: berhasil", async () => {
+  await assertSucceeds(put(guest(), order([kopi(1)], { custName: "A".repeat(30) })));
+});
+test("nama pemesan 31 karakter: ditolak", async () => {
+  await assertFails(put(guest(), order([kopi(1)], { custName: "A".repeat(31) })));
+});
+test("nama bukan teks: ditolak", async () => {
+  await assertFails(put(guest(), order([kopi(1)], { custName: 123 })));
+});
+test("wajib nama aktif, nama kosong: ditolak", async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), "settings/outlet"), { acceptOrders: true, payMode: "akhir", requireName: true }); });
+  await assertFails(put(guest(), order([kopi(1)])));
+  await assertSucceeds(put(guest(), order([kopi(1)], { custName: "Rocks" })));
+});

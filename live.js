@@ -254,6 +254,7 @@ const Live = (() => {
         mejaId: TABLE.id || "",
         sessionId: Session.sid() || "",
         mejaName: OUTLET.meja || "",
+        ...(state.name ? { custName: state.name } : {}),
         area: OUTLET.area || "",
         lastMessage: text.slice(0, 100),
         lastAt: SV(),
@@ -281,6 +282,7 @@ const Live = (() => {
       const batch = db.batch();
       batch.set(ref, {
         mejaId: TABLE.id || "", sessionId: Session.sid() || "", mejaName: OUTLET.meja || "", area: OUTLET.area || "",
+        ...(state.name ? { custName: state.name } : {}),
         lastMessage: String(text).slice(0, 100), lastAt: SV(), lastFrom: "user",
         unreadAdmin: firebase.firestore.FieldValue.increment(1)
       }, { merge: true });

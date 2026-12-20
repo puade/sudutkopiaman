@@ -119,6 +119,7 @@ const Bill = (() => {
     try {
       const ref = await db.collection("payments").add({
         code, mejaId: Session.tableId(), mejaName: OUTLET.meja || "", sessionId: Session.sid(),
+        ...(state.name ? { custName: state.name } : {}),
         orderIds: list.map((o) => o.id), lines: list.map((o) => ({ code: o.code, total: o.total })), total,
         status: "menunggu_bayar", payMethod: state.payMethod, proofs: [],
         createdAt: firebase.firestore.FieldValue.serverTimestamp()

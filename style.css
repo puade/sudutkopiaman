@@ -317,3 +317,5 @@ svg{display:block}
 @supports (height:100dvh){.sheet{max-height:86dvh}.app{min-height:100dvh}}
 
 .sheet-foot .btn-ghost.btn-block{display:block;margin-top:8px;text-align:center;color:var(--green)}
+
+input.note{height:46px;margin:0 0 8px}

@@ -314,7 +314,7 @@
            if (x.lastFrom !== "user" || !(x.unreadAdmin > 0)) return;
            beep();
            const viewing = S.page === "chat" && S.chatId === c.doc.id;
-           if (!viewing) toast("Pesan baru dari " + (x.mejaName || "pelanggan"));
+           if (!viewing) toast("Pesan baru dari " + (x.custName ? x.custName + " · " : "") + (x.mejaName || "pelanggan"));
          });
        }
        S.chats = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
@@ -371,7 +371,7 @@
        if (S.ordersReady) {
          snap.docChanges().forEach((c) => {
            const o = c.doc.data();
-           if (c.type === "added" && o.status === "baru") { beep(); toast("Pesanan baru dari " + (o.mejaName || "pelanggan")); }
+           if (c.type === "added" && o.status === "baru") { beep(); toast("Pesanan baru dari " + (o.custName ? o.custName + " · " : "") + (o.mejaName || "pelanggan")); }
            if (c.type === "added" && o.status === "menunggu_bayar" && o.payMethod === "cash") { beep(); toast("Pelanggan akan bayar tunai: " + (o.mejaName || "")); }
            if (c.type === "modified" && o.status === "menunggu_bayar" && o.payMethod === "cash") { beep(); toast("Pelanggan mengganti ke tunai: " + (o.mejaName || "")); }
            if (c.type === "modified" && o.status === "verifikasi") { beep(); toast("Bukti transfer masuk dari " + (o.mejaName || "pelanggan")); }
@@ -565,6 +565,9 @@
        ${proofs ? `<div class="proofs">${proofs}</div>` : ""}</div>${refund}`;
    }
    
+   // Baris identitas pesanan: nama pelanggan (bila ada), meja, waktu
+   const whoLine = (o) => `${o.custName ? `<b>${esc(o.custName)}</b> &middot; ` : ""}${esc(o.mejaName || "-")} &middot; ${fmtDT(toDate(o.createdAt))}`;
+
    function orderCard(o) {
      const st = STATUS[o.status] || STATUS.baru;
      const next = NEXT[o.status];
@@ -575,7 +578,7 @@
          ? `<button class="btn primary sm" data-act="cash-accept" data-id="${o.id}">Terima tunai</button>` : "";
      return `<article class="card order">
        <div class="order-head">
-         <div><b>${esc(o.code || o.id)}</b><div class="muted sm">${esc(o.mejaName || "-")} &middot; ${fmtDT(toDate(o.createdAt))}</div></div>
+         <div><b>${esc(o.code || o.id)}</b><div class="muted sm">${whoLine(o)}</div></div>
          <span class="st ${st.cls}">${st.label}</span>
        </div>
        <ul class="order-items">${(o.items || []).map((i) => `<li><span>${i.qty}x ${esc(i.name)}</span><span>${rupiah((i.price || 0) * (i.qty || 0))}</span></li>`).join("")}</ul>
@@ -1158,6 +1161,11 @@
            ${field("Atas nama", `<input name="accName" maxlength="40" value="${esc(s.accName || "")}" placeholder="Nama pemilik rekening">`)}
          </div>
          <div class="section-sep">
+           <div class="section-title">Nama pemesan</div>
+           <p class="muted sm" style="margin:-4px 0 12px;line-height:1.5">Kolom nama selalu tampil di keranjang pelanggan. Aktifkan bila pesanan hanya boleh dikirim setelah nama diisi (berguna untuk memanggil pelanggan di kasir).</p>
+           <label class="tog"><span class="sw"><input type="checkbox" name="requireName" ${s.requireName === true ? "checked" : ""}><i></i></span>Wajib isi nama pemesan</label>
+         </div>
+         <div class="section-sep">
            <div class="section-title">Pajak &amp; biaya layanan</div>
            <p class="muted sm" style="margin:-4px 0 12px;line-height:1.5">Harga menu dianggap SUDAH termasuk pajak dan layanan. Angka ini hanya dipakai untuk menampilkan rincian, tidak menambah total. Isi 0 untuk menyembunyikan.</p>
            <div class="grid2">
@@ -1225,7 +1233,7 @@
        const un = c.unreadAdmin || 0;
        return `<button class="cl-item ${c.id === S.chatId ? "active" : ""}" data-act="open-chat" data-id="${c.id}">
          <span class="cl-ava">${chatAvatar(c)}</span>
-         <span class="cl-main"><b>${esc(c.mejaName || "Pelanggan")}</b><span class="cl-last">${c.lastFrom === "admin" ? "Anda: " : ""}${esc(c.lastMessage || "")}</span></span>
+         <span class="cl-main"><b>${esc(c.custName ? c.custName + " · " : "")}${esc(c.mejaName || "Pelanggan")}</b><span class="cl-last">${c.lastFrom === "admin" ? "Anda: " : ""}${esc(c.lastMessage || "")}</span></span>
          <span class="cl-meta"><small>${hhmm(toDate(c.lastAt))}</small>${un ? `<i class="cl-badge">${un}</i>` : ""}</span>
        </button>`;
      }).join("");
@@ -1244,7 +1252,7 @@
      }
      el.innerHTML = `<div class="thread-head">
          <button class="icon-btn back" data-act="close-chat" aria-label="Kembali">${ic("back")}</button>
-         <div><b>${esc(c.mejaName || "Pelanggan")}</b><div class="muted sm">${esc(c.area || "")}</div></div>
+         <div><b>${esc(c.custName ? c.custName + " · " : "")}${esc(c.mejaName || "Pelanggan")}</b><div class="muted sm">${esc(c.area || "")}</div></div>
          <button class="icon-btn danger" style="margin-left:auto" data-act="del-chat" data-id="${c.id}" aria-label="Hapus percakapan">${ic("trash")}</button>
        </div>
        <div class="thread-msgs" id="chatMsgs"></div>
@@ -1506,7 +1514,7 @@
          ? `<button class="btn primary sm" data-act="bill-cash" data-id="${p.id}">Terima tunai</button>` : "";
      return `<article class="card order">
        <div class="order-head">
-         <div><b>${esc(p.code || p.id)}</b><div class="muted sm">${esc(p.mejaName || "-")} &middot; ${fmtDT(toDate(p.createdAt))}</div></div>
+         <div><b>${esc(p.code || p.id)}</b><div class="muted sm">${whoLine(p)}</div></div>
          <span class="st ${st.cls}">${st.label}</span>
        </div>
        <ul class="order-items">${(p.lines || []).map((l) => `<li><span>Pesanan ${esc(l.code)}</span><span>${rupiah(l.total)}</span></li>`).join("")}</ul>
@@ -1769,6 +1777,7 @@
        name: fd.get("name").trim(), badge: fd.get("badge").trim(), tagline: fd.get("tagline").trim(),
        schedule, tzOffset: Number(fd.get("tzOffset")), sessionMinutes, serviceRate, taxRate,
        payMode, payTransfer, payCash, bankName, accNo, accName, qrisUrl: S.ups.qris.url,
+       requireName: fd.get("requireName") === "on",
        jamBuka: open0 ? `${mm(open0.from).replace(":", ".")} - ${mm(open0.to).replace(":", ".")}` : "Tutup",
        heroImg: S.ups.hero.url, logo: S.ups.logo.url,
        brandName: fd.get("brandName").trim(), appUrl,

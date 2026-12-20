@@ -53,8 +53,14 @@ const state = {
   q: "",
   showAll: false,
   payMethod: "transfer",
+  name: loadName(),
   cart: loadCart()
 };
+function loadName() {
+  try { return cleanName(localStorage.getItem("outletmu_name") || ""); } catch (e) { return ""; }
+}
+function cleanName(v) { return String(v || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 30); }
+function saveName() { try { localStorage.setItem("outletmu_name", state.name); } catch (e) { /* diabaikan */ } }
 function loadCart() {
   try { return JSON.parse(localStorage.getItem("outletmu_cart")) || {}; } catch (e) { return {}; }
 }
@@ -283,7 +289,8 @@ function renderSheet() {
         </div>
         <button class="ci-del" data-act="del" data-id="${m.id}" aria-label="Hapus">${icon("trash")}</button>
       </div>`).join("") +
-    `<textarea class="note" id="orderNote" rows="2" placeholder="Catatan pesanan (opsional)"></textarea>`;
+    `<input class="note" id="custName" type="text" maxlength="30" autocomplete="name" value="${esc(state.name)}" placeholder="${nameRequired() ? "Nama pemesan (wajib)" : "Nama pemesan (opsional)"}">
+     <textarea class="note" id="orderNote" rows="2" placeholder="Catatan pesanan (opsional)"></textarea>`;
 
   const f = Session.fee(total);
   const feeHTML = f ? `
@@ -320,6 +327,8 @@ function renderSheet() {
     <button class="btn-primary btn-block" id="btnOrder" ${block ? "disabled" : ""}>Pesan Sekarang ${icon("arrow-right")}</button>`;
 }
 
+const nameRequired = () => Session.cfg().requireName === true;
+
 /* Tampilan status (kedai tutup / sesi berakhir / bukan dari QR) */
 function renderStateBar() {
   const t = Session.blockText();
@@ -351,6 +360,9 @@ async function placeOrder() {
   const awal = pc.mode === "awal";
   if (awal && !state.payMethod) { toast("Pilih metode pembayaran.", "warn", "info"); return; }
   const note =($("#orderNote")?.value || "").trim().slice(0, 200);
+  state.name = cleanName($("#custName") ? $("#custName").value : state.name);
+  saveName();
+  if (nameRequired() && !state.name) { toast("Isi nama pemesan dulu.", "warn", "info"); const ni = $("#custName"); if (ni) ni.focus(); return; }
   const { count, total } = cartTotals();
   const code = "ORD-" + Date.now().toString().slice(-6);
   const meja = OUTLET.meja;
@@ -368,6 +380,7 @@ async function placeOrder() {
         count,
         total,
         note,
+        ...(state.name ? { custName: state.name } : {}),
         status: awal ? "menunggu_bayar" : "baru",
         ...(awal ? { payMethod: state.payMethod, proofs: [] } : {}),
         sessionId: Session.sid() || "",
@@ -464,6 +477,10 @@ document.addEventListener("click", (e) => {
   if (id === "btnOrder") placeOrder();
   if (e.target.closest("[data-close-sheet]")) closeSheet();
   if (e.target.id === "overlay") closeSheet();
+});
+
+document.addEventListener("input", (e) => {
+  if (e.target.id === "custName") { state.name = cleanName(e.target.value); saveName(); }
 });
 
 $("#searchInput").addEventListener("input", (e) => {
