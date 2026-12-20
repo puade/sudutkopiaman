@@ -286,7 +286,7 @@ const Live = (() => {
         lastMessage: String(text).slice(0, 100), lastAt: SV(), lastFrom: "user",
         unreadAdmin: firebase.firestore.FieldValue.increment(1)
       }, { merge: true });
-      batch.set(ref.collection("messages").doc(), { from: "user", text: String(text).slice(0, 500), image: url, createdAt: SV() });
+      batch.set(ref.collection("messages").doc(), { from: "user", text: String(text).slice(0, 500), ...(url ? { image: url } : {}), createdAt: SV() });
       await batch.commit();
       if (!chat.created) { chat.created = true; saveChat(); }
     } catch (e) { console.warn("Bukti tidak tersalin ke chat:", e.code || e.message); }
@@ -355,5 +355,8 @@ const Live = (() => {
 
   (window.appReady || Promise.resolve()).then(init);
 
-  return { track, sendImage, notify: (kind, title, text) => addNotif(kind, title, text) };
+  // Pesan otomatis ke admin (mis. pindah meja), tanpa gambar. Upaya terbaik: gagal tidak mengganggu proses utama.
+  const sendNotice = (text) => sendImage("", text);
+
+  return { track, sendImage, sendNotice, notify: (kind, title, text) => addNotif(kind, title, text) };
 })();

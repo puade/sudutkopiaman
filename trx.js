@@ -213,6 +213,11 @@ const Trx = (() => {
       if (typeof onSession === "function") onSession();
       toast("Berhasil pindah ke " + target.name, "ok", "check");
       if (typeof Live !== "undefined" && Live.notify) Live.notify("info", "Pindah meja", `Kamu sekarang di ${target.name}. Pesanan akan diantar ke meja ini.`);
+      // Kabari admin lewat chat: nama (bila diisi), meja asal, dan meja tujuan
+      if (typeof Live !== "undefined" && Live.sendNotice) {
+        const who = (typeof state !== "undefined" && state.name) ? ` atas nama ${state.name}` : "";
+        Live.sendNotice(`${old.name}${who} pindah ke ${target.name}`);
+      }
     } catch (e) {
       console.error(e);
       toast(e && e.code === "permission-denied" ? "Pindah ditolak: meja itu sudah terisi atau sesi berakhir." : "Gagal pindah meja. Coba lagi.", "warn", "x");
