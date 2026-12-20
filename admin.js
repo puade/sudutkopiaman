@@ -358,6 +358,7 @@
          snap.docChanges().forEach((c) => {
            const p = c.doc.data();
            if (c.type === "added" && p.status === "menunggu_bayar" && p.payMethod === "cash") { beep(); toast("Pelanggan akan bayar tunai di kasir: " + (p.mejaName || "")); }
+           if (c.type === "modified" && p.status === "menunggu_bayar" && p.payMethod === "cash") { beep(); toast("Pelanggan mengganti ke tunai: " + (p.mejaName || "")); }
            if (c.type === "modified" && p.status === "verifikasi") { beep(); toast("Bukti transfer tagihan masuk dari " + (p.mejaName || "pelanggan")); }
          });
        }
@@ -372,6 +373,7 @@
            const o = c.doc.data();
            if (c.type === "added" && o.status === "baru") { beep(); toast("Pesanan baru dari " + (o.mejaName || "pelanggan")); }
            if (c.type === "added" && o.status === "menunggu_bayar" && o.payMethod === "cash") { beep(); toast("Pelanggan akan bayar tunai: " + (o.mejaName || "")); }
+           if (c.type === "modified" && o.status === "menunggu_bayar" && o.payMethod === "cash") { beep(); toast("Pelanggan mengganti ke tunai: " + (o.mejaName || "")); }
            if (c.type === "modified" && o.status === "verifikasi") { beep(); toast("Bukti transfer masuk dari " + (o.mejaName || "pelanggan")); }
          });
        }

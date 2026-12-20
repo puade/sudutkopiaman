@@ -315,3 +315,5 @@ svg{display:block}
 
 /* Panel pembayaran: 86vh di browser HP/in-app = tinggi layar TANPA toolbar, sehingga tombol "Kirim bukti" bisa tertutup. dvh = tinggi yang benar-benar terlihat. */
 @supports (height:100dvh){.sheet{max-height:86dvh}.app{min-height:100dvh}}
+
+.sheet-foot .btn-ghost.btn-block{display:block;margin-top:8px;text-align:center;color:var(--green)}

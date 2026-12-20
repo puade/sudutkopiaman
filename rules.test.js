@@ -102,3 +102,35 @@ test("tanpa settings/prices: pesanan ditolak", async () => {
   await env.withSecurityRulesDisabled(async (ctx) => { await require("firebase/firestore").deleteDoc(doc(ctx.firestore(), "settings/prices")); });
   await assertFails(put(guest(), order([kopi(1)])));
 });
+
+/* ---------- Ganti metode pembayaran ---------- */
+async function seedOrder(over = {}) {
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    await setDoc(doc(ctx.firestore(), "orders/o1"), { code: "ORD-1", mejaId: "meja-02", status: "menunggu_bayar", payMethod: "transfer", proofs: [], total: 22000, createdAt: Timestamp.now(), sessionId: SID, ...over });
+  });
+}
+test("ganti transfer ke tunai: berhasil", async () => {
+  await seedOrder();
+  await assertSucceeds(updateDoc(doc(guest(), "orders/o1"), { payMethod: "cash" }));
+});
+test("ganti tunai ke transfer: berhasil", async () => {
+  await seedOrder({ payMethod: "cash" });
+  await assertSucceeds(updateDoc(doc(guest(), "orders/o1"), { payMethod: "transfer" }));
+});
+test("ganti metode sambil mengubah total: ditolak", async () => {
+  await seedOrder();
+  await assertFails(updateDoc(doc(guest(), "orders/o1"), { payMethod: "cash", total: 1 }));
+});
+test("ganti metode saat bukti sedang diverifikasi: ditolak", async () => {
+  await seedOrder({ status: "verifikasi" });
+  await assertFails(updateDoc(doc(guest(), "orders/o1"), { payMethod: "cash" }));
+});
+test("ganti metode setelah lewat 15 menit: ditolak", async () => {
+  await seedOrder({ createdAt: Timestamp.fromMillis(Date.now() - 16 * 60000) });
+  await assertFails(updateDoc(doc(guest(), "orders/o1"), { payMethod: "cash" }));
+});
+test("ganti ke tunai saat tunai dimatikan: ditolak", async () => {
+  await seedOrder();
+  await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), "settings/outlet"), { acceptOrders: true, payMode: "awal", payCash: false }); });
+  await assertFails(updateDoc(doc(guest(), "orders/o1"), { payMethod: "cash" }));
+});

@@ -79,6 +79,7 @@
         if (!snap.exists) { clear(); return; }
         const prev = order && order.status;
         order = snap.data({ serverTimestamps: "estimate" });
+        if (order.payMethod && rec.method !== order.payMethod) { rec.method = order.payMethod; write(); } // metode diganti (di HP ini atau lainnya)
         if (rec.coll === "payments") {
           if (prev && prev !== order.status) notifyPayment(prev, order.status);
           if (order.status === "lunas" && typeof Bill !== "undefined") Bill.remove(order.orderIds || []);
@@ -86,7 +87,7 @@
         if (!WAITING.includes(order.status) && !viewing) { clear(); return; }
         renderBar();
         if (viewing) {
-          const sig = [order.status, (order.proofs || []).length, order.payNote || "", expired()].join("|");
+          const sig = [order.status, order.payMethod, (order.proofs || []).length, order.payNote || "", expired()].join("|");
           if (sig !== lastSig) renderPay();
         }
         if (typeof onSession === "function") onSession(); // perbarui tombol pesan (active() berubah)
@@ -155,7 +156,7 @@
     function renderPay() {
       const body = $("#sheetBody"), foot = $("#sheetFoot"), title = $("#sheetTitle");
       if (!order) { title.textContent = "Pembayaran"; body.innerHTML = '<div class="empty" style="grid-column:auto">Memuat...</div>'; foot.innerHTML = ""; return; }
-      lastSig = [order.status, (order.proofs || []).length, order.payNote || "", expired()].join("|");
+      lastSig = [order.status, order.payMethod, (order.proofs || []).length, order.payNote || "", expired()].join("|");
       const cfg = Session.payConf();
       const st = order.status;
       const isPay = rec.coll === "payments";
@@ -218,7 +219,9 @@
         body.innerHTML = `${amount}${timer}
           <div class="cash-card"><small>Tunjukkan kode ini ke kasir</small><b>${esc(rec.code)}</b>
           <p>Pesanan baru masuk ke dapur setelah kasir menerima pembayaran tunai Anda. ${esc(rec.meja)}</p></div>`;
-        foot.innerHTML = `<button class="btn-primary btn-block" id="btnPayClose">Tutup</button>`;
+        const canTransfer = cfg.transfer && attemptsLeft() > 0 && Date.now() < (ms(order.createdAt) || Date.now()) + TRANSFER_MS;
+        foot.innerHTML = `<button class="btn-primary btn-block" id="btnPayClose">Tutup</button>
+          ${canTransfer ? `<button type="button" class="btn-ghost btn-block" data-pay-switch="transfer">Ganti ke Transfer (QRIS / rekening)</button>` : ""}`;
         return;
       }
   
@@ -237,7 +240,8 @@
             <span id="proofHint">${icon("image")}<span>${picked ? esc(picked.name) : "Pilih foto bukti transfer"}</span></span></label>
           <img class="proof-thumb" id="proofPrev" alt="" ${pickedUrl ? `src="${pickedUrl}"` : "hidden"}>
           <div class="qris-note">Sisa percobaan kirim: ${attemptsLeft()} kali.</div></div>`;
-      foot.innerHTML = `<button class="btn-primary btn-block" id="btnSendProof" ${picked ? "" : "disabled"}>Kirim bukti</button>`;
+      foot.innerHTML = `<button class="btn-primary btn-block" id="btnSendProof" ${picked ? "" : "disabled"}>Kirim bukti</button>
+        ${cfg.cash ? `<button type="button" class="btn-ghost btn-block" data-pay-switch="cash">Ganti ke Tunai (bayar di kasir)</button>` : ""}`;
       hydrateIcons();
     }
   
@@ -330,8 +334,32 @@
       }
     }
   
+    /* ---------- Ganti metode pembayaran (transfer <-> tunai) ---------- */
+    async function switchMethod(to) {
+      if (busy || !order || !rec || order.status !== "menunggu_bayar" || to === rec.method) return;
+      const label = to === "cash" ? "tunai (bayar di kasir)" : "transfer";
+      if (!window.confirm("Ganti metode pembayaran ke " + label + "?")) return;
+      busy = true;
+      try {
+        await db.collection(rec.coll || "orders").doc(rec.id).update({ payMethod: to });
+        rec.method = to; write();
+        if (pickedUrl) { URL.revokeObjectURL(pickedUrl); pickedUrl = ""; }
+        picked = null; doneFor = null; doneUrl = ""; lastSig = "";
+        toast(to === "cash" ? "Metode diganti ke tunai. Tunjukkan kode ke kasir." : "Metode diganti ke transfer.", "ok", "check");
+        renderBar();
+        renderPay();
+      } catch (e) {
+        console.error(e);
+        toast(e && e.code === "permission-denied"
+          ? "Tidak bisa mengganti metode: waktu 15 menit habis atau metode itu tidak aktif."
+          : "Gagal mengganti metode. Coba lagi.", "warn", "x");
+      } finally { busy = false; }
+    }
+
     /* ---------- Event ---------- */
     document.addEventListener("click", (e) => {
+      const sw = e.target.closest("[data-pay-switch]");
+      if (sw) { switchMethod(sw.dataset.paySwitch); return; }
       const cp = e.target.closest("[data-copy]");
       if (cp) { copy(cp.dataset.copy); return; }
       if (e.target.closest('[data-pay-act="open"]')) { open(); return; }

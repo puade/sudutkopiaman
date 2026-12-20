@@ -2,7 +2,7 @@
 
 ## 1. Total pesanan divalidasi server (tanpa Cloud Functions)
 - Panel admin menyalin harga menu aktif ke dokumen `settings/prices` (otomatis, tiap menu berubah; muncul toast "Harga menu disinkronkan").
-- `firestore.rules` menolak pesanan bila ada item yang id/nama/harganya tidak sama dengan daftar itu, qty bukan bilangan bulat 1..99, atau `total` / `count` tidak sama dengan jumlah item. Batas 20 jenis menu per pesanan (keranjang pelanggan ikut dibatasi).
+- `firestore.rules` menolak pesanan bila ada item yang id/nama/harganya tidak sama dengan daftar itu, qty bukan bilangan bulat 1..99, atau `total` tidak sama dengan jumlah item. Batas 12 jenis menu per pesanan (keranjang pelanggan ikut dibatasi).
 - Bila admin mengubah harga saat pelanggan sedang membuka menu, pesanan ditolak dan aplikasi memuat ulang menu lalu meminta pelanggan memeriksa keranjang.
 - Tagihan meja (mode bayar setelah makan): admin kini mendapat konfirmasi bahaya bila total tagihan tidak sama dengan jumlah pesanan di server.
 
