@@ -203,7 +203,7 @@ function renderCartBar(bump) {
   if (bump) { bar.classList.remove("bump"); void bar.offsetWidth; bar.classList.add("bump"); }
 }
 
-const MAX_LINES = 20, MAX_QTY = 99; // sama dengan batas di firestore.rules
+const MAX_LINES = 12, MAX_QTY = 99; // sama dengan batas di firestore.rules
 function changeQty(id, delta) {
   if (delta > 0 && !Session.canOrder()) { toast(Session.blockText(), "warn", "info"); return; }
   if (delta > 0 && !state.cart[id] && Object.keys(state.cart).length >= MAX_LINES) { toast(`Maksimal ${MAX_LINES} jenis menu per pesanan.`, "warn", "info"); return; }
@@ -387,7 +387,7 @@ async function placeOrder() {
         ? why
         : changed
           ? "Menu atau harga baru saja diperbarui. Periksa keranjang, lalu pesan lagi."
-          : "Pesanan ditolak: sesi meja berakhir atau kedai sedang tutup. Hubungi kasir bila berulang.";
+          : "Pesanan ditolak server dan penyebabnya tidak terdeteksi di HP ini. Buka Console (F12) dan kirim baris [SudutKopi] ke developer.";
     }
     toast(msg, "warn", "x");
     if ($("#sheet").classList.contains("show") && !orderDone) renderSheet();
@@ -529,16 +529,38 @@ async function loadRemote() {
   }
 }
 
-/* Cari tahu mengapa server menolak pesanan: daftar harga (settings/prices) belum ada / tidak cocok dengan keranjang */
+/* Cari tahu mengapa server menolak pesanan, memakai data yang boleh dibaca publik (harga, pengaturan, meja) */
 async function diagnoseReject(entries) {
   if (typeof db === "undefined") return "";
   try {
-    const ps = await db.doc("settings/prices").get({ source: "server" });
+    const [ps, os, ts] = await Promise.all([
+      db.doc("settings/prices").get({ source: "server" }),
+      db.doc("settings/outlet").get({ source: "server" }),
+      TABLE.id ? db.doc("tables/" + TABLE.id).get({ source: "server" }) : Promise.resolve(null)
+    ]);
+    const cfg = os.exists ? os.data() : {};
+    const t = ts && ts.exists ? ts.data() : null;
+    const now = Date.now();
+    const ms = (v) => (v && v.toMillis ? v.toMillis() : 0);
+    console.warn("[SudutKopi] pesanan ditolak server. Data server:", {
+      hargaAda: ps.exists, hargaItem: entries.map(({ m }) => [String(m.id), m.name, m.price, ps.exists ? (ps.data().m || {})[String(m.id)] : null]),
+      acceptOrders: cfg.acceptOrders, tzOffset: cfg.tzOffset, schedule: cfg.schedule,
+      meja: TABLE.id, sesiMeja: t && t.sessionId, sesiHP: Session.sid(),
+      dibuka: t && ms(t.sessionOpenedAt) ? new Date(ms(t.sessionOpenedAt)).toISOString() : null,
+      sampai: t && ms(t.sessionUntil) ? new Date(ms(t.sessionUntil)).toISOString() : null,
+      jamHP: new Date(now).toISOString()
+    });
     if (!ps.exists) return "Daftar harga belum disinkronkan ke server. Minta admin membuka panel admin satu kali, lalu coba lagi.";
-    const m = ps.data().m || {};
-    const bad = entries.find(({ m: it }) => { const r = m[String(it.id)]; return !r || r.p !== it.price || r.n !== it.name; });
+    const pm = ps.data().m || {};
+    const bad = entries.find(({ m: it }) => { const r = pm[String(it.id)]; return !r || r.p !== it.price || r.n !== it.name; });
     if (bad) return `Harga atau nama "${bad.m.name}" belum sama dengan daftar di server. Minta admin membuka panel admin untuk sinkronisasi, lalu coba lagi.`;
-  } catch (e) { /* diabaikan */ }
+    const sh = Session.shopOpenWith(cfg, now);
+    if (!sh.open) return sh.why === "manual" ? "Kedai sedang tidak menerima pesanan (saklar Buka/Tutup di panel admin dimatikan)." : "Menurut pengaturan di server, kedai sedang di luar jam buka.";
+    if (!t || !t.sessionId) return "Sesi meja ini sudah kosong di server (mungkin dikosongkan admin). Scan ulang QR meja.";
+    if (t.sessionId !== Session.sid()) return "Sesi di HP ini berbeda dengan sesi yang aktif di meja. Scan ulang QR meja.";
+    const op = ms(t.sessionOpenedAt), un = ms(t.sessionUntil);
+    if (!((op && now < op + 15 * 60000) || (un && now < un))) return "Sesi meja sudah habis (15 menit setelah scan, atau setelah pesanan diproses). Scan ulang QR meja.";
+  } catch (e) { console.warn("[SudutKopi] diagnosis gagal:", e && (e.code || e.message)); }
   return "";
 }
 

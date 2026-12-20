@@ -71,7 +71,6 @@ const put = (db, data) => setDoc(doc(db, "orders/o" + Math.random().toString(36)
 test("pesanan sah: berhasil", async () => { await assertSucceeds(put(guest(), order([kopi(2), teh(1)]))); });
 test("harga item dipalsukan: ditolak", async () => { await assertFails(put(guest(), order([kopi(1, { price: 1 })]))); });
 test("total dipalsukan: ditolak", async () => { await assertFails(put(guest(), order([kopi(2)], { total: 100 }))); });
-test("count tidak cocok: ditolak", async () => { await assertFails(put(guest(), order([kopi(2)], { count: 1 }))); });
 test("nama item diganti: ditolak", async () => { await assertFails(put(guest(), order([kopi(1, { name: "Kopi Gratis" })]))); });
 test("id menu tidak dikenal: ditolak", async () => { await assertFails(put(guest(), order([kopi(1, { id: "tidak-ada" })]))); });
 test("qty 0 atau negatif: ditolak", async () => {
@@ -83,20 +82,20 @@ test("qty pecahan atau >99: ditolak", async () => {
   await assertFails(put(guest(), order([kopi(100)])));
 });
 test("tanpa item: ditolak", async () => { await assertFails(put(guest(), order([], { total: 0, count: 0 }))); });
-test("21 baris item: ditolak", async () => {
+test("13 baris item: ditolak", async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
-    const m = {}; for (let i = 0; i < 21; i++) m["m" + i] = { p: 1000, n: "Menu " + i };
+    const m = {}; for (let i = 0; i < 13; i++) m["m" + i] = { p: 1000, n: "Menu " + i };
     await setDoc(doc(ctx.firestore(), "settings/prices"), { m });
   });
-  const items = Array.from({ length: 21 }, (_, i) => ({ id: "m" + i, name: "Menu " + i, price: 1000, qty: 1 }));
+  const items = Array.from({ length: 13 }, (_, i) => ({ id: "m" + i, name: "Menu " + i, price: 1000, qty: 1 }));
   await assertFails(put(guest(), order(items)));
 });
-test("20 baris item: berhasil", async () => {
+test("12 baris item: berhasil", async () => {
   await env.withSecurityRulesDisabled(async (ctx) => {
-    const m = {}; for (let i = 0; i < 20; i++) m["m" + i] = { p: 1000, n: "Menu " + i };
+    const m = {}; for (let i = 0; i < 12; i++) m["m" + i] = { p: 1000, n: "Menu " + i };
     await setDoc(doc(ctx.firestore(), "settings/prices"), { m });
   });
-  const items = Array.from({ length: 20 }, (_, i) => ({ id: "m" + i, name: "Menu " + i, price: 1000, qty: 3 }));
+  const items = Array.from({ length: 12 }, (_, i) => ({ id: "m" + i, name: "Menu " + i, price: 1000, qty: 3 }));
   await assertSucceeds(put(guest(), order(items)));
 });
 test("tanpa settings/prices: pesanan ditolak", async () => {

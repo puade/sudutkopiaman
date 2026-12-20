@@ -39,17 +39,17 @@ const Session = (() => {
   };
 
   /* ---------- Jam buka ---------- */
-  function localTime(now) {
-    const t = now + (typeof cfg.tzOffset === "number" ? cfg.tzOffset : 420) * 60000;
+  function localTime(now, c = cfg) {
+    const t = now + (typeof c.tzOffset === "number" ? c.tzOffset : 420) * 60000;
     return { wd: (Math.floor(t / 86400000) + 4) % 7, mins: (t % 86400000) / 60000 };
   }
-  const hasSchedule = () => Array.isArray(cfg.schedule) && cfg.schedule.length === 7;
+  const hasSchedule = (c = cfg) => Array.isArray(c.schedule) && c.schedule.length === 7;
 
-  function shopOpen(now) {
-    if (cfg.acceptOrders === false) return { open: false, why: "manual" };
-    if (!hasSchedule()) return { open: true };
-    const { wd, mins } = localTime(now);
-    const d = cfg.schedule[wd];
+  function shopOpen(now, c = cfg) {
+    if (c.acceptOrders === false) return { open: false, why: "manual" };
+    if (!hasSchedule(c)) return { open: true };
+    const { wd, mins } = localTime(now, c);
+    const d = c.schedule[wd];
     if (d && d.open === true && mins >= d.from && mins < d.to) return { open: true };
     return { open: false, why: "hours" };
   }
@@ -213,6 +213,7 @@ const Session = (() => {
     tableId: () => (table ? table.id : ""),
     table: () => table,
     switchTable,
+    shopOpenWith: (c, now) => shopOpen(now, c || {}),
     isLive: (t) => tableLive(t, Date.now()),
     holdsTable: () => !!(table && sid && table.sessionId === sid), // meja masih memegang sesi perangkat ini (belum dikosongkan)
     blockText,

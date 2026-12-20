@@ -24,4 +24,4 @@ const CLOUDINARY = {
   proofPreset: "sudutkopi-bukti"     // bukti transfer pelanggan (preset unsigned terpisah)
 };
 
-console.info("SudutKopi build 20261220a (validasi harga + kunci QR)");
+console.info("SudutKopi build 20261220b (validasi harga + kunci QR)");
